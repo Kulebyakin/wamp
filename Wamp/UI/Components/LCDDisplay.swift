@@ -55,11 +55,19 @@ class LCDDisplay: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     private var builtInAttributes: [NSAttributedString.Key: Any] {
-        [.font: WinampTheme.trackTitleFont, .foregroundColor: WinampTheme.greenBright]
+        [
+            .font: WinampTheme.skinIsActive ? NSFont.monospacedSystemFont(ofSize: 7, weight: .regular) : WinampTheme.trackTitleFont,
+            .foregroundColor: WinampTheme.skinIsActive ? WinampTheme.provider.playlistStyle.normal : WinampTheme.greenBright
+        ]
+    }
+
+    private func canUseBitmapFont(for text: String) -> Bool {
+        WinampTheme.skinIsActive && WinampTheme.provider.textSheet != nil
+            && text.allSatisfy { TextSpriteRenderer.glyphRect(for: $0) != nil }
     }
 
     private func textWidth(_ str: String) -> CGFloat {
-        WinampTheme.skinIsActive
+        canUseBitmapFont(for: str)
             ? TextSpriteRenderer.width(of: str)
             : str.size(withAttributes: builtInAttributes).width
     }
@@ -90,7 +98,7 @@ class LCDDisplay: NSView {
         renderedTitle = nil
         renderedCycle = nil
         
-        if WinampTheme.skinIsActive, let sheet = textSheet, !text.isEmpty {
+        if canUseBitmapFont(for: text), let sheet = textSheet, !text.isEmpty {
             renderedTitle = renderSkinnedText(text, width: titleWidth, sheet: sheet)
             renderedCycle = renderSkinnedText(cycleText, width: cycleWidth, sheet: sheet)
         }
@@ -120,7 +128,7 @@ class LCDDisplay: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        if WinampTheme.skinIsActive {
+        if canUseBitmapFont(for: overlayText ?? text) {
             drawSkinned()
         } else {
             drawBuiltIn()
