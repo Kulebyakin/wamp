@@ -64,9 +64,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindow.onPlaylistResizeEnded = { [weak self] in self?.saveWindowState() }
         mainWindow.showEqualizer = appState.showEqualizer
         mainWindow.showPlaylist = appState.showPlaylist
-        if let height = appState.playlistHeight {
-            mainWindow.resizePlaylist(to: CGFloat(height))
-        }
         mainWindow.alwaysOnTop = appState.alwaysOnTop
         mainWindow.equalizerView.autoMode = eqState.autoMode
 
@@ -78,6 +75,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if !isOnScreen {
             mainWindow.center()
         }
+        let restoredOrigin = mainWindow.frame.origin
+        if let height = appState.playlistHeight {
+            mainWindow.resizePlaylist(to: CGFloat(height))
+        }
+        mainWindow.setFrameOrigin(restoredOrigin)
         mainWindow.fitToVisibleScreen()
 
         mainWindow.makeKeyAndOrderFront(nil)

@@ -111,9 +111,9 @@ class MainWindow: NSWindow {
     }
 
     private func updateResizeLimits(on screen: NSScreen? = nil) {
-        let width = WinampTheme.windowWidth * WinampTheme.scale
-        let minimumHeight = (fixedPanelsHeight + (showPlaylist ? WinampTheme.playlistMinHeight : 0)) * WinampTheme.scale
-        let maximumHeight = (fixedPanelsHeight + maximumPlaylistHeight(on: screen)) * WinampTheme.scale
+        let width = (WinampTheme.windowWidth * WinampTheme.scale).rounded()
+        let minimumHeight = ((fixedPanelsHeight + (showPlaylist ? WinampTheme.playlistMinHeight : 0)) * WinampTheme.scale).rounded()
+        let maximumHeight = ((fixedPanelsHeight + maximumPlaylistHeight(on: screen)) * WinampTheme.scale).rounded()
         minSize = NSSize(width: width, height: minimumHeight)
         maxSize = NSSize(width: width, height: showPlaylist ? maximumHeight : minimumHeight)
     }
@@ -150,7 +150,12 @@ class MainWindow: NSWindow {
         } else {
             resizedFrame.size = minSize
         }
-        resizedFrame.origin.y = frameRect.maxY - resizedFrame.height
+        if frameRect.minY != frame.minY {
+            resizedFrame.origin.y = frameRect.maxY - resizedFrame.height
+        }
+        if frameRect.size != frame.size {
+            resizedFrame = frameConstrainedToScreen(resizedFrame)
+        }
         super.setFrame(resizedFrame, display: flag)
         updateContentLayout()
     }
@@ -201,12 +206,12 @@ class MainWindow: NSWindow {
         let scaledHeight = (height * s).rounded()
 
         let origin = frame.origin
-        let newFrame = NSRect(
+        let newFrame = frameConstrainedToScreen(NSRect(
             x: origin.x,
             y: origin.y + frame.height - scaledHeight,
             width: scaledWidth,
             height: scaledHeight
-        )
+        ))
         updateResizeLimits()
         setFrame(newFrame, display: true, animate: animate)
         updateContentLayout()
@@ -220,14 +225,20 @@ class MainWindow: NSWindow {
             recalculateSize(animate: false)
         }
 
-        let visible = screen.visibleFrame
-        var constrained = frame
-        constrained.origin.x = min(max(constrained.origin.x, visible.minX), visible.maxX - constrained.width)
-        constrained.origin.y = min(max(constrained.origin.y, visible.minY), visible.maxY - constrained.height)
+        let constrained = frameConstrainedToScreen(frame, on: screen)
         if constrained.origin != frame.origin {
             setFrameOrigin(constrained.origin)
         }
         updateResizeLimits(on: screen)
+    }
+
+    private func frameConstrainedToScreen(_ proposedFrame: NSRect, on screen: NSScreen? = nil) -> NSRect {
+        guard let screen = screen ?? screenForFrame() else { return proposedFrame }
+        let visible = screen.visibleFrame
+        var constrained = proposedFrame
+        constrained.origin.x = min(max(constrained.origin.x, visible.minX), visible.maxX - constrained.width)
+        constrained.origin.y = min(max(constrained.origin.y, visible.minY), visible.maxY - constrained.height)
+        return constrained
     }
 
     override func keyDown(with event: NSEvent) {
