@@ -2,14 +2,17 @@ import Cocoa
 import Combine
 import QuartzCore
 
-class MainWindow: NSWindow, NSWindowDelegate {
+class MainWindow: NSWindow {
+    private static let playlistResizeStep: CGFloat = 29
+
     let mainPlayerView = MainPlayerView()
     let equalizerView = EqualizerView()
     let playlistView = PlaylistView()
     private var cancellables = Set<AnyCancellable>()
     private weak var audioEngine: AudioEngine?
     private(set) var playlistHeight = WinampTheme.playlistMinHeight
-    private var isRecalculatingSize = false
+    private var isRecalculatingSize = true
+    var onPlaylistResizeEnded: (() -> Void)?
 
     var showEqualizer: Bool = true {
         didSet {
@@ -23,6 +26,7 @@ class MainWindow: NSWindow, NSWindowDelegate {
         didSet {
             playlistView.isHidden = !showPlaylist
             mainPlayerView.isPLActive = showPlaylist
+            updateResizableStyle()
             recalculateSize()
         }
     }
@@ -56,7 +60,6 @@ class MainWindow: NSWindow, NSWindowDelegate {
         hasShadow = true
         isReleasedWhenClosed = false
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        delegate = self
 
         let container = NSView(frame: NSRect(x: 0, y: 0, width: scaledWidth, height: scaledHeight))
         container.setBoundsSize(NSSize(width: WinampTheme.windowWidth, height: height))
@@ -67,20 +70,57 @@ class MainWindow: NSWindow, NSWindowDelegate {
         container.addSubview(equalizerView)
         container.addSubview(playlistView)
         playlistView.onResize = { [weak self] height in self?.resizePlaylist(to: height) }
+        playlistView.onResizeEnded = { [weak self] in self?.onPlaylistResizeEnded?() }
+
+        NotificationCenter.default.publisher(for: NSWindow.didEndLiveResizeNotification, object: self)
+            .sink { [weak self] _ in self?.onPlaylistResizeEnded?() }
+            .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: NSWindow.didMoveNotification, object: self)
+            .sink { [weak self] _ in self?.updateResizeLimits() }
+            .store(in: &cancellables)
 
         updateResizeLimits()
         layoutSections()
+        isRecalculatingSize = false
     }
 
     private var fixedPanelsHeight: CGFloat {
         mainPlayerView.desiredHeight + (showEqualizer ? equalizerView.desiredHeight : 0)
     }
 
-    private func updateResizeLimits() {
+    private func screenForFrame() -> NSScreen? {
+        screen ?? NSScreen.screens.first { $0.visibleFrame.intersects(frame) } ?? NSScreen.main
+    }
+
+    private func maximumPlaylistHeight(on screen: NSScreen? = nil) -> CGFloat {
+        guard showPlaylist, let screen = screen ?? screenForFrame() else {
+            return .greatestFiniteMagnitude
+        }
+
+        let availableHeight = screen.visibleFrame.height / WinampTheme.scale - fixedPanelsHeight
+        let steps = floor((availableHeight - WinampTheme.playlistMinHeight) / Self.playlistResizeStep)
+        return WinampTheme.playlistMinHeight + max(0, steps) * Self.playlistResizeStep
+    }
+
+    private func snappedPlaylistHeight(_ height: CGFloat, maximum: CGFloat? = nil) -> CGFloat {
+        let minimum = WinampTheme.playlistMinHeight
+        let upperBound = maximum ?? maximumPlaylistHeight()
+        let clamped = min(max(height, minimum), upperBound)
+        let steps = ((clamped - minimum) / Self.playlistResizeStep).rounded()
+        return min(upperBound, minimum + max(0, steps) * Self.playlistResizeStep)
+    }
+
+    private func updateResizeLimits(on screen: NSScreen? = nil) {
         let width = WinampTheme.windowWidth * WinampTheme.scale
         let minimumHeight = (fixedPanelsHeight + (showPlaylist ? WinampTheme.playlistMinHeight : 0)) * WinampTheme.scale
+        let maximumHeight = (fixedPanelsHeight + maximumPlaylistHeight(on: screen)) * WinampTheme.scale
         minSize = NSSize(width: width, height: minimumHeight)
-        maxSize = NSSize(width: width, height: showPlaylist ? CGFloat.greatestFiniteMagnitude : minimumHeight)
+        maxSize = NSSize(width: width, height: showPlaylist ? maximumHeight : minimumHeight)
+    }
+
+    private func updateResizableStyle() {
+        let isResizable = styleMask.contains(.resizable)
+        guard isResizable != showPlaylist else { return }
         if showPlaylist {
             styleMask.insert(.resizable)
         } else {
@@ -90,19 +130,28 @@ class MainWindow: NSWindow, NSWindowDelegate {
 
     func resizePlaylist(to height: CGFloat) {
         guard height.isFinite else { return }
-        playlistHeight = max(WinampTheme.playlistMinHeight, height)
-        recalculateSize()
+        playlistHeight = snappedPlaylistHeight(height)
+        recalculateSize(animate: false)
     }
 
-    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
-        NSSize(width: minSize.width, height: max(minSize.height, min(maxSize.height, frameSize.height)))
-    }
-
-    func windowDidResize(_ notification: Notification) {
-        guard !isRecalculatingSize else { return }
-        if showPlaylist {
-            playlistHeight = max(WinampTheme.playlistMinHeight, frame.height / WinampTheme.scale - fixedPanelsHeight)
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        guard !isRecalculatingSize else {
+            super.setFrame(frameRect, display: flag)
+            return
         }
+
+        var resizedFrame = frameRect
+        if showPlaylist {
+            playlistHeight = snappedPlaylistHeight(frameRect.height / WinampTheme.scale - fixedPanelsHeight)
+            resizedFrame.size = NSSize(
+                width: (WinampTheme.windowWidth * WinampTheme.scale).rounded(),
+                height: ((fixedPanelsHeight + playlistHeight) * WinampTheme.scale).rounded()
+            )
+        } else {
+            resizedFrame.size = minSize
+        }
+        resizedFrame.origin.y = frameRect.maxY - resizedFrame.height
+        super.setFrame(resizedFrame, display: flag)
         updateContentLayout()
     }
 
@@ -139,9 +188,12 @@ class MainWindow: NSWindow, NSWindowDelegate {
         }
     }
 
-    func recalculateSize() {
+    func recalculateSize(animate: Bool = true) {
         isRecalculatingSize = true
         defer { isRecalculatingSize = false }
+        if showPlaylist {
+            playlistHeight = snappedPlaylistHeight(playlistHeight)
+        }
         let height = fixedPanelsHeight + (showPlaylist ? playlistHeight : 0)
 
         let s = WinampTheme.scale
@@ -156,8 +208,26 @@ class MainWindow: NSWindow, NSWindowDelegate {
             height: scaledHeight
         )
         updateResizeLimits()
-        setFrame(newFrame, display: true)
+        setFrame(newFrame, display: true, animate: animate)
         updateContentLayout()
+    }
+
+    func fitToVisibleScreen() {
+        guard let screen = screenForFrame() else { return }
+
+        if showPlaylist {
+            playlistHeight = snappedPlaylistHeight(playlistHeight, maximum: maximumPlaylistHeight(on: screen))
+            recalculateSize(animate: false)
+        }
+
+        let visible = screen.visibleFrame
+        var constrained = frame
+        constrained.origin.x = min(max(constrained.origin.x, visible.minX), visible.maxX - constrained.width)
+        constrained.origin.y = min(max(constrained.origin.y, visible.minY), visible.maxY - constrained.height)
+        if constrained.origin != frame.origin {
+            setFrameOrigin(constrained.origin)
+        }
+        updateResizeLimits(on: screen)
     }
 
     override func keyDown(with event: NSEvent) {

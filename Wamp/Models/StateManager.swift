@@ -36,6 +36,7 @@ extension AppState {
         showPlaylist = try value(.showPlaylist, showPlaylist)
         windowX = try value(.windowX, windowX)
         windowY = try value(.windowY, windowY)
+        playlistHeight = try c.decodeIfPresent(Double.self, forKey: .playlistHeight)
         alwaysOnTop = try value(.alwaysOnTop, alwaysOnTop)
         autoPlay = try value(.autoPlay, autoPlay)
         lastTrackIndex = try value(.lastTrackIndex, lastTrackIndex)

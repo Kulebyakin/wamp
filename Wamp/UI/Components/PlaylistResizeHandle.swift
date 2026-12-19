@@ -2,6 +2,7 @@ import Cocoa
 
 final class PlaylistResizeHandle: NSView {
     var onResize: ((CGFloat) -> Void)?
+    var onResizeEnded: (() -> Void)?
     private var startingMouseY: CGFloat?
     private var startingHeight: CGFloat = 0
 
@@ -22,6 +23,7 @@ final class PlaylistResizeHandle: NSView {
 
     override func mouseUp(with event: NSEvent) {
         startingMouseY = nil
+        onResizeEnded?()
     }
 
     override func draw(_ dirtyRect: NSRect) {

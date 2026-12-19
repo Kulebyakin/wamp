@@ -33,6 +33,7 @@ class PlaylistView: NSView {
     var onMiniNext:  (() -> Void)?
     var onMiniEject: (() -> Void)?
     var onResize: ((CGFloat) -> Void)?
+    var onResizeEnded: (() -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -146,6 +147,7 @@ class PlaylistView: NSView {
             }
         applySkinVisibility()
         resizeHandle.onResize = { [weak self] height in self?.onResize?(height) }
+        resizeHandle.onResizeEnded = { [weak self] in self?.onResizeEnded?() }
         resizeHandle.toolTip = "Resize playlist vertically"
         addSubview(resizeHandle)
     }

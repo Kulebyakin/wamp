@@ -61,6 +61,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         mainWindow = MainWindow()
         mainWindow.bindToModels(audioEngine: audioEngine, playlistManager: playlistManager)
         mainWindow.playlistView.onMiniEject = { [weak self] in self?.openFileAction() }
+        mainWindow.onPlaylistResizeEnded = { [weak self] in self?.saveWindowState() }
         mainWindow.showEqualizer = appState.showEqualizer
         mainWindow.showPlaylist = appState.showPlaylist
         if let height = appState.playlistHeight {
@@ -77,6 +78,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if !isOnScreen {
             mainWindow.center()
         }
+        mainWindow.fitToVisibleScreen()
 
         mainWindow.makeKeyAndOrderFront(nil)
         mainWindow.applyRegionMaskFromCurrentSkin()
@@ -104,6 +106,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         guard mainWindow != nil else { return }
+        saveWindowState()
+        stateManager.saveEQState(audioEngine: audioEngine, autoMode: mainWindow.equalizerView.autoMode)
+        stateManager.savePlaylist(playlistManager: playlistManager)
+    }
+
+    private func saveWindowState() {
         stateManager.saveWindowState(
             x: mainWindow.frame.origin.x,
             y: mainWindow.frame.origin.y,
@@ -114,8 +122,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             playlistManager: playlistManager,
             playlistHeight: Double(mainWindow.playlistHeight)
         )
-        stateManager.saveEQState(audioEngine: audioEngine, autoMode: mainWindow.equalizerView.autoMode)
-        stateManager.savePlaylist(playlistManager: playlistManager)
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -512,20 +518,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let isDouble = WinampTheme.scale > WinampTheme.baseScale + 0.01
         WinampTheme.scale = isDouble ? WinampTheme.baseScale : 2.0
         mainWindow.recalculateSize()
-
-        // Clamp the window to the current screen's visible frame so Double Size
-        // can't push it off the edge when it was close to one.
-        if let screen = mainWindow.screen ?? NSScreen.main {
-            let visible = screen.visibleFrame
-            var frame = mainWindow.frame
-            if frame.maxX > visible.maxX { frame.origin.x = visible.maxX - frame.width }
-            if frame.minX < visible.minX { frame.origin.x = visible.minX }
-            if frame.maxY > visible.maxY { frame.origin.y = visible.maxY - frame.height }
-            if frame.minY < visible.minY { frame.origin.y = visible.minY }
-            if frame != mainWindow.frame {
-                mainWindow.setFrameOrigin(frame.origin)
-            }
-        }
+        mainWindow.fitToVisibleScreen()
 
         doubleSizeMenuItem?.state = (WinampTheme.scale > WinampTheme.baseScale + 0.01) ? .on : .off
     }
