@@ -129,6 +129,37 @@ struct LegacyID3MetadataTests {
         #expect(try read(tag(body: body, version: 3))["TIT2"] == "Группа крови")
     }
 
+    @Test(arguments: [2, 3, 4])
+    func malformedFrameTailDoesNotAllowV1(version: Int) throws {
+        let partialHeader = Data((version == 2 ? "TT2" : "TIT2").utf8) + Data([0, 0])
+        #expect(try read(tag(body: partialHeader, version: version) + legacyTrailer()).isEmpty)
+    }
+
+    @Test(arguments: [2, 3, 4])
+    func invalidPaddingDoesNotAllowV1(version: Int) throws {
+        let brokenHeader = Data([0]) + Data(repeating: 65, count: 15)
+        #expect(try read(tag(body: brokenHeader, version: version) + legacyTrailer()).isEmpty)
+        let brokenTail = Data(repeating: 0, count: 16) + Data([65])
+        #expect(try read(tag(body: brokenTail, version: version) + legacyTrailer()).isEmpty)
+    }
+
+    @Test(arguments: [2, 3, 4])
+    func validPaddingAllowsMissingV1Fields(version: Int) throws {
+        for count in [1, 5, 16, 8193] {
+            let padding = Data(repeating: 0, count: count)
+            #expect(try read(tag(body: padding, version: version) + legacyTrailer())["TIT2"] == "Группа крови")
+        }
+    }
+
+    @Test(arguments: [2, 3])
+    func acceptsTrailingUnsynchronisationZero(version: Int) throws {
+        let frame = frame(payload: Data([0xFF]), version: version, id: "APIC")
+        for count in 0...20 {
+            let body = frame + Data(repeating: 0, count: count)
+            #expect(try read(tag(body: unsynchronise(body), version: version, flags: 0x80) + legacyTrailer())["TIT2"] == "Группа крови")
+        }
+    }
+
     @Test func readsV1WithoutV2() throws {
         #expect(try read(Data(repeating: 0, count: 20) + legacyTrailer())["TIT2"] == "Группа крови")
     }

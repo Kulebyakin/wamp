@@ -56,10 +56,11 @@ enum LegacyID3Metadata {
 
         let headerSize = version == 2 ? 6 : 10
         let keySize = version == 2 ? 3 : 4
-        while reader.remaining >= headerSize {
-            guard let header = reader.read(headerSize) else { return false }
-            let bytes = Array(header)
-            if bytes[0] == 0 { return true }
+        while reader.remaining > 0 {
+            guard let firstByte = reader.read(1)?.first else { return reader.remaining == 0 }
+            if firstByte == 0 { return reader.consumeZeroPadding() }
+            guard let rest = reader.read(headerSize - 1) else { return false }
+            let bytes = [firstByte] + Array(rest)
             let keyBytes = bytes[0..<keySize]
             guard keyBytes.allSatisfy({ (65...90).contains($0) || (48...57).contains($0) }),
                   let frameID = String(bytes: keyBytes, encoding: .ascii),
@@ -84,7 +85,7 @@ enum LegacyID3Metadata {
             guard payload.count > prefix, payload[prefix] == 0 else { continue }
             fields[key] = Data(payload.dropFirst(prefix + 1))
         }
-        return true
+        return reader.consumeZeroPadding()
     }
 
     nonisolated static func decode(_ fields: [String: Data]) -> [String: String] {
@@ -205,6 +206,19 @@ enum LegacyID3Metadata {
                 let chunk = min(left, 4096)
                 guard read(chunk) != nil else { return false }
                 left -= chunk
+            }
+            return true
+        }
+
+        func consumeZeroPadding() -> Bool {
+            guard buffer.dropFirst(bufferIndex).allSatisfy({ $0 == 0 }) else { return false }
+            remaining -= buffer.count - bufferIndex
+            buffer = Data()
+            bufferIndex = 0
+            while remaining > 0 {
+                guard let bytes = try? file.read(upToCount: min(4096, remaining)),
+                      !bytes.isEmpty, bytes.allSatisfy({ $0 == 0 }) else { return false }
+                remaining -= bytes.count
             }
             return true
         }

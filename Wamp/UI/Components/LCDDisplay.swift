@@ -13,6 +13,8 @@ class LCDDisplay: NSView {
 
     private var textSheet: NSImage?
     private var usesBitmapFont = false
+    private var nativeFont = WinampTheme.trackTitleFont
+    private var preparedHeight: CGFloat?
     private var renderedTitle: NSImage?
     private var renderedCycle: NSImage?
     private var scrollOffset: CGFloat = 0
@@ -55,9 +57,19 @@ class LCDDisplay: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if preparedHeight != bounds.height { prepareScrolling() }
+    }
+
+    override func setBoundsSize(_ newSize: NSSize) {
+        super.setBoundsSize(newSize)
+        if preparedHeight != bounds.height { prepareScrolling() }
+    }
+
     private var nativeTextAttributes: [NSAttributedString.Key: Any] {
         [
-            .font: WinampTheme.skinIsActive ? NSFont.monospacedSystemFont(ofSize: 7, weight: .regular) : WinampTheme.trackTitleFont,
+            .font: nativeFont,
             .foregroundColor: WinampTheme.skinIsActive ? WinampTheme.provider.playlistStyle.normal : WinampTheme.greenBright
         ]
     }
@@ -83,12 +95,23 @@ class LCDDisplay: NSView {
     /// title+separator cycle) to bitmaps so each scroll tick is a blit
     /// instead of a per-glyph sprite crop.
     private func prepareScrolling() {
+        preparedHeight = bounds.height
         scrollOffset = 0
         pauseTicksRemaining = Int(framesPerSecond * initialPauseSeconds)
         textSheet = WinampTheme.provider.textSheet
         // Unsupported Latin letters and punctuation retain the skin's bitmap rendering.
         let containsNonLatinLetters = text.range(of: #"[\p{L}&&[^\p{Latin}]]"#, options: .regularExpression) != nil
         usesBitmapFont = WinampTheme.skinIsActive && textSheet != nil && !containsNonLatinLetters
+        nativeFont = WinampTheme.trackTitleFont
+        if WinampTheme.skinIsActive && !usesBitmapFont {
+            let sizingText = text + separator
+            var pointSize: CGFloat = 7
+            nativeFont = NSFont.monospacedSystemFont(ofSize: pointSize, weight: .regular)
+            while pointSize > 1 && sizingText.size(withAttributes: [.font: nativeFont]).height > bounds.height {
+                pointSize -= 0.25
+                nativeFont = NSFont.monospacedSystemFont(ofSize: pointSize, weight: .regular)
+            }
+        }
         
         titleWidth = textWidth(text)
         cycleText = text + separator
