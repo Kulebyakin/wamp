@@ -8,9 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- Recognize Russian Windows-1251 text in legacy MP3 ID3v1 and ID3v2 tags
-  while preserving standard Unicode and Western European metadata. Skinned
-  track-title displays use a native font when the skin lacks the required glyphs.
+- Recognize Windows-1251 text in legacy MP3 ID3v1 and ID3v2 tags, with strict
+  UTF-8 handling and conservative detection to preserve Western European metadata.
+  Skinned track-title displays use a native font for non-Latin scripts while
+  retaining bitmap rendering for Latin text. Previously saved MP3 tracks must be
+  removed and re-added to refresh their metadata.
 
 ## [1.2.0] - 2026-10-09
 

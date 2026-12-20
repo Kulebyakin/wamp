@@ -12,6 +12,7 @@ class LCDDisplay: NSView {
     var isScrolling = true
 
     private var textSheet: NSImage?
+    private var usesBitmapFont = false
     private var renderedTitle: NSImage?
     private var renderedCycle: NSImage?
     private var scrollOffset: CGFloat = 0
@@ -54,22 +55,17 @@ class LCDDisplay: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private var builtInAttributes: [NSAttributedString.Key: Any] {
+    private var nativeTextAttributes: [NSAttributedString.Key: Any] {
         [
             .font: WinampTheme.skinIsActive ? NSFont.monospacedSystemFont(ofSize: 7, weight: .regular) : WinampTheme.trackTitleFont,
             .foregroundColor: WinampTheme.skinIsActive ? WinampTheme.provider.playlistStyle.normal : WinampTheme.greenBright
         ]
     }
 
-    private func canUseBitmapFont(for text: String) -> Bool {
-        WinampTheme.skinIsActive && WinampTheme.provider.textSheet != nil
-            && text.allSatisfy { TextSpriteRenderer.glyphRect(for: $0) != nil }
-    }
-
     private func textWidth(_ str: String) -> CGFloat {
-        canUseBitmapFont(for: str)
+        usesBitmapFont
             ? TextSpriteRenderer.width(of: str)
-            : str.size(withAttributes: builtInAttributes).width
+            : str.size(withAttributes: nativeTextAttributes).width
     }
 
     private func renderSkinnedText(_ string: String, width: CGFloat, sheet: NSImage) -> NSImage {
@@ -90,6 +86,9 @@ class LCDDisplay: NSView {
         scrollOffset = 0
         pauseTicksRemaining = Int(framesPerSecond * initialPauseSeconds)
         textSheet = WinampTheme.provider.textSheet
+        // Unsupported Latin letters and punctuation retain the skin's bitmap rendering.
+        let containsNonLatinLetters = text.range(of: #"[\p{L}&&[^\p{Latin}]]"#, options: .regularExpression) != nil
+        usesBitmapFont = WinampTheme.skinIsActive && textSheet != nil && !containsNonLatinLetters
         
         titleWidth = textWidth(text)
         cycleText = text + separator
@@ -98,7 +97,7 @@ class LCDDisplay: NSView {
         renderedTitle = nil
         renderedCycle = nil
         
-        if canUseBitmapFont(for: text), let sheet = textSheet, !text.isEmpty {
+        if usesBitmapFont, let sheet = textSheet, !text.isEmpty {
             renderedTitle = renderSkinnedText(text, width: titleWidth, sheet: sheet)
             renderedCycle = renderSkinnedText(cycleText, width: cycleWidth, sheet: sheet)
         }
@@ -128,7 +127,7 @@ class LCDDisplay: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        if canUseBitmapFont(for: overlayText ?? text) {
+        if usesBitmapFont {
             drawSkinned()
         } else {
             drawBuiltIn()
@@ -158,7 +157,7 @@ class LCDDisplay: NSView {
     }
 
     private func drawBuiltIn() {
-        let attrs = builtInAttributes
+        let attrs = nativeTextAttributes
 
         if let overlay = overlayText {
             let size = overlay.size(withAttributes: attrs)

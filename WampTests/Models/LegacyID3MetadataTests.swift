@@ -74,6 +74,85 @@ struct LegacyID3MetadataTests {
         #expect(try read(tag(body: Data("TIT2".utf8) + Data([127, 127, 127, 127, 0, 0, 0]), version: 3)).isEmpty)
     }
 
+    @Test func decodesUTF8UnderEncodingByteZero() throws {
+        let body = frame(payload: Data([0]) + Data("Привет мир".utf8), version: 3)
+        #expect(try read(tag(body: body, version: 3))["TIT2"] == "Привет мир")
+    }
+
+    @Test func keepsUTF8AndCP1251FieldsSeparate() throws {
+        let fields = ["TIT2": Data("Привет мир".utf8),
+                      "TPE1": try #require("Группа Кино".data(using: .windowsCP1251))]
+        #expect(LegacyID3Metadata.decode(fields) == ["TIT2": "Привет мир", "TPE1": "Группа Кино"])
+    }
+
+    @Test(arguments: ["Café", "Mötley Crüe", "José"])
+    func leavesShortWesternFieldsAlone(value: String) throws {
+        let data = try #require(value.data(using: .windowsCP1252))
+        #expect(LegacyID3Metadata.decode(["TIT2": data]).isEmpty)
+        let fields = ["TIT2": try #require("Группа крови".data(using: .windowsCP1251)), "TPE1": data]
+        #expect(LegacyID3Metadata.decode(fields)["TIT2"] == "Группа крови")
+        #expect(LegacyID3Metadata.decode(fields)["TPE1"] == nil)
+    }
+
+    @Test func skipsEmptyFrameBeforeUnicodeV2Title() throws {
+        let unicode = Data([1]) + (try #require("Unicode title".data(using: .utf16)))
+        let body = frame(payload: Data(), version: 3, id: "TCON") + frame(payload: unicode, version: 3)
+        #expect(try read(tag(body: body, version: 3) + legacyTrailer())["TIT2"] == nil)
+    }
+
+    @Test(arguments: ["ÁÉÍÓÚ", "ÄÖÜß", "ÖÖÖÖ"])
+    func preservesAccentedWesternFieldBesideCyrillic(value: String) throws {
+        let fields = ["TIT2": try #require("Группа крови".data(using: .windowsCP1251)),
+                      "TALB": try #require(value.data(using: .windowsCP1252))]
+        #expect(LegacyID3Metadata.decode(fields)["TIT2"] == "Группа крови")
+        #expect(LegacyID3Metadata.decode(fields)["TALB"] == nil)
+    }
+
+    @Test func skipsEmptyFrameBeforeLegacyV2Title() throws {
+        let body = frame(payload: Data(), version: 3, id: "TCON") + frame(payload: try text("Группа крови"), version: 3)
+        #expect(try read(tag(body: body, version: 3))["TIT2"] == "Группа крови")
+    }
+
+    @Test func failedV2ParsingDoesNotFallBackToV1() throws {
+        let malformed = Data("TIT2".utf8) + Data([127, 127, 127, 127, 0, 0, 0])
+        #expect(try read(tag(body: malformed, version: 3) + legacyTrailer()).isEmpty)
+        #expect(try read(tag(body: Data(), version: 2, flags: 0x40) + legacyTrailer()).isEmpty)
+        let oversized = Data("ID3".utf8) + Data([3, 0, 0, 127, 127, 127, 127])
+        #expect(try read(oversized + legacyTrailer()).isEmpty)
+        let invalidSize = Data("ID3".utf8) + Data([4, 0, 0, 128, 0, 0, 0])
+        #expect(try read(invalidSize + legacyTrailer()).isEmpty)
+    }
+
+    @Test func skipsArtworkBeforeText() throws {
+        let artwork = frame(payload: Data(repeating: 7, count: 1024 * 1024), version: 3, id: "APIC")
+        let body = artwork + frame(payload: try text("Группа крови"), version: 3)
+        #expect(try read(tag(body: body, version: 3))["TIT2"] == "Группа крови")
+    }
+
+    @Test func readsV1WithoutV2() throws {
+        #expect(try read(Data(repeating: 0, count: 20) + legacyTrailer())["TIT2"] == "Группа крови")
+    }
+
+    @Test(arguments: [2, 3])
+    func skipsUnsynchronisedArtworkAcrossBufferBoundaries(version: Int) throws {
+        let artwork = frame(payload: Data(repeating: 0xFF, count: 8191), version: version, id: "APIC")
+        let body = artwork + frame(payload: try text("Группа крови"), version: version)
+        #expect(try read(tag(body: unsynchronise(body), version: version, flags: 0x80))["TIT2"] == "Группа крови")
+    }
+
+    @Test func skipsOversizedTextFrame() throws {
+        let body = frame(payload: Data(repeating: 0xC0, count: 65537), version: 3)
+            + frame(payload: try text("Группа Кино"), version: 3, id: "TPE1")
+        let fields = try read(tag(body: body, version: 3))
+        #expect(fields["TIT2"] == nil)
+        #expect(fields["TPE1"] == "Группа Кино")
+    }
+
+    private func legacyTrailer() throws -> Data {
+        let title = try #require("Группа крови".data(using: .windowsCP1251))
+        return Data("TAG".utf8) + title + Data(repeating: 0, count: 125 - title.count)
+    }
+
     private func read(_ data: Data) throws -> [String: String] {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("Wamp-ID3-\(UUID().uuidString).mp3")
         try data.write(to: url)
@@ -85,10 +164,15 @@ struct LegacyID3MetadataTests {
         Data([0]) + (try #require(value.data(using: .windowsCP1251)))
     }
 
-    private func frame(payload: Data, version: Int, flags: UInt8 = 0) -> Data {
+    private func frame(payload: Data, version: Int, flags: UInt8 = 0, id: String = "TIT2") -> Data {
+        if version == 2 {
+            let key = id == "TIT2" ? "TT2" : "PIC"
+            let size = [16, 8, 0].map { UInt8((payload.count >> $0) & 255) }
+            return Data(key.utf8) + Data(size) + payload
+        }
         let size = version == 4 ? syncsafe(payload.count)
             : [24, 16, 8, 0].map { UInt8((payload.count >> $0) & 255) }
-        return Data("TIT2".utf8) + Data(size + [0, flags]) + payload
+        return Data(id.utf8) + Data(size + [0, flags]) + payload
     }
 
     private func tag(body: Data, version: Int, flags: UInt8 = 0) -> Data {

@@ -91,6 +91,21 @@ struct TrackTests {
         #expect(track.album == "Café")
     }
 
+    @Test(arguments: [3, 4])
+    func fromURL_decodesUTF8MarkedAsLatin1(version: Int) async throws {
+        let url = try taggedMP3(version: version, fields: [
+            ("TIT2", "Привет мир", 0, .utf8),
+            ("TPE1", "Группа Кино", 0, .windowsCP1251),
+            ("TALB", "Café", 0, .windowsCP1252)
+        ])
+        defer { try? FileManager.default.removeItem(at: url) }
+        let track = await Track.fromURL(url)
+        #expect(track.title == "Привет мир")
+        #expect(track.artist == "Группа Кино")
+        #expect(track.album == "Café")
+        #expect(track.duration > 0)
+    }
+
     private func mp3Audio(file: StaticString = #filePath) throws -> Data {
         // 0.5 seconds of silence, generated with ffmpeg/libmp3lame without ID3
         // or Xing headers. Tests write their own tag bytes onto this fixture.

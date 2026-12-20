@@ -24,37 +24,16 @@ enum CueDecoder {
             return Result(text: s, encoding: .utf16BigEndian)
         }
 
-        // UTF-8 strict (Foundation's String(data:encoding:.utf8) rejects ill-formed sequences).
-        if let s = String(data: data, encoding: .utf8), s.utf8.count == data.count {
-            return Result(text: s, encoding: .utf8)
-        }
-
-        // Candidate chain — ask Foundation to pick among common cue encodings using
-        // its heuristic detection (character statistics + multibyte validity).
-        let candidates: [NSNumber] = [
-            NSNumber(value: String.Encoding.shiftJIS.rawValue),
-            NSNumber(value: String.Encoding.windowsCP1251.rawValue),
-            NSNumber(value: String.Encoding.windowsCP1252.rawValue),
-            NSNumber(value: String.Encoding.isoLatin1.rawValue),
-        ]
-        var converted: NSString?
-        var lossy: ObjCBool = false
-        let recognized = NSString.stringEncoding(
-            for: data,
-            encodingOptions: [
-                .suggestedEncodingsKey: candidates,
-                .useOnlySuggestedEncodingsKey: true,
-            ],
-            convertedString: &converted,
-            usedLossyConversion: &lossy
-        )
-        if recognized != 0, let s = converted as String? {
+        if let result = TextEncodingDetector.decode(
+            data, candidates: [.shiftJIS, .windowsCP1251, .windowsCP1252, .isoLatin1],
+            allowLossyConversion: true
+        ) {
             #if DEBUG
-            if lossy.boolValue {
-                debugLog("⚠️ lossy conversion using \(String.Encoding(rawValue: recognized))")
+            if result.usedLossyConversion {
+                debugLog("⚠️ lossy conversion using \(result.encoding)")
             }
             #endif
-            return Result(text: s, encoding: String.Encoding(rawValue: recognized))
+            return Result(text: result.text, encoding: result.encoding)
         }
 
         // Last-resort lossy CP-1252.
